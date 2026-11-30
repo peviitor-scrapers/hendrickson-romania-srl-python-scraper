@@ -79,11 +79,15 @@ def find_anofm_jobs():
         data = json.loads(fetch(ANOFM_API, payload))
         rows = data.get("rows") or []
         for row in rows:
-            created = str(row.get("created_at") or "")[:10]
-            if created:
+            raw = str(row.get("created_at") or "")
+            created = None
+            if raw:
                 try:
-                    if datetime.strptime(created, "%Y-%m-%d") < cutoff:
+                    dt = datetime.fromisoformat(raw.replace(" ", "T"))
+                    if dt.replace(tzinfo=None) < cutoff:
                         continue
+                    # Solr refuză date doar cu zi (YYYY-MM-DD); trimitem ISO complet.
+                    created = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
                 except ValueError:
                     continue
             locality = str(row.get("address_locality_name") or "").split(" > ")[0].strip()
@@ -92,7 +96,7 @@ def find_anofm_jobs():
                 "title": title.strip(),
                 "url": ANOFM_LINK.format(row.get("id")),
                 "location": [locality] if locality else ["Sibiu"],
-                "date": created or None,
+                "date": created,
                 "source": ANOFM_LINK.format(row.get("id")),
             })
         if not rows or len(jobs) >= int(data.get("total") or 0):
