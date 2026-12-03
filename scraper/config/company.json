@@ -1,0 +1,16 @@
+{
+  "id": "10405877",
+  "company": "HENDRICKSON ROMANIA SRL",
+  "brand": "Hendrickson",
+  "status": "activ",
+  "location": [
+    "Sibiu"
+  ],
+  "website": [
+    "https://www.hendrickson-intl.com"
+  ],
+  "career": [
+    "https://www.hendrickson-intl.com/work-for-us"
+  ],
+  "scraperFile": "https://github.com/peviitor-scrapers/hendrickson-romania-srl-python-scraper/actions/workflows/job-seeker-ro-spider.yml"
+}

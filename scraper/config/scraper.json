@@ -1,0 +1,15 @@
+{
+  "source": "anofm+website",
+  "apiBase": "https://api.peviitor.ro/v1",
+  "anofmApi": "https://mediere.anofm.ro/api/entity/vw_public_job_posting",
+  "websiteUrl": "https://www.hendrickson-intl.com/en-eu/work-for-us/europe-job-pages/work-for-us-romania",
+  "jobDetailsPrefix": "https://mediere.anofm.ro/app/module/mediere/job/",
+  "jobDetailsPrefixes": [
+    "https://mediere.anofm.ro/app/module/mediere/job/",
+    "https://www.hendrickson-intl.com/en-eu/resources/literature/eu-jobs/",
+    "https://www.hendrickson-intl.com/en-eu/work-for-us/"
+  ],
+  "maxAgeDays": 180,
+  "expiredMarkers": [],
+  "userAgent": "hendrickson-romania-srl-python-scraper"
+}
