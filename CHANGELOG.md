@@ -1,32 +1,16 @@
 # Changelog
 
-Toate modificarile notabile ale proiectului sunt documentate aici.
-Formatul urmeaza [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-
-## [2.0.0] - 2026-12-03
-
-### Changed
-
-- Restructurare conform `18-scraper-components.md`: cod in `scraper/`
-  (`index.py`, `anaf.py`, `website.py`, `api.py`, `job_validator.py`,
-  `validate_jobs.py`, `markdown_generator.py`, `recover.py`, `config/`),
-  teste, `docs/`, `ai/`.
-- Workflow-uri separate: `job-seeker-ro-spider.yml`, `automation-testing.yml`,
-  `job-deep-validate.yml`, `automation-template-sync-check.yml`,
-  `job-recovery-from-disaster.yml`.
-- Titlurile ANOFM sunt publicate fara codul COR din fata.
+## [0.1.0] - 2026-12-09
 
 ### Added
-
-- Citirea joburilor de pe pagina oficiala Hendrickson, pe langa ANOFM.
-- Stergerea automata a joburilor expirate sau disparute din sursa, limitata la
-  prefixele acestei firme; pagina Hendrickson indisponibila nu duce la stergeri.
-- Validare `head`/`content` prin `python -m scraper.validate_jobs`.
-- Pagina de prezentare `docs/index.html`, generata impreuna cu `docs/jobs.md`.
-
-## [1.0.0] - 2026-11-30
-
-### Added
-
-- Scraper Python pentru HENDRICKSON ROMANIA SRL (CIF `10405877`), surse ANOFM si site oficial.
-- Publicare in peviitor si workflow zilnic.
+- Unified scraper model: one scraper = a list of sources in `config/scraper.json` -> `pipeline`:
+  `careers` (own careers page with job cards) and `persistent` (own careers page that asks for
+  CVs, roles named in its text). Only the company's own careers pages are scraped.
+- One contract for every source: jobs, `[]` only for a clear "zero", an error when unrecognised.
+- A failing source does not stop the others; it deletes nothing; the run fails so an Issue opens.
+- Stale-job deletion by the scraper, per source, under each source's own URL prefix.
+- Location rule: remote -> "România"; on-site -> city found, else the company seat.
+- Salary kept exactly as the page writes it ("1-7300", "1 - 7300 RON").
+- Post-scrape check against `/v1/scraper/jobs/?cif=`.
+- Self-contained workflows (scrape, tests with an HTML report artifact, weekly health summary).
+- No GitHub Pages site: `docs/` keeps only `jobs.md` and `company.json`, readable on GitHub.

@@ -1,97 +1,171 @@
-"""Citirea ofertelor HENDRICKSON ROMANIA SRL din API-ul public ANOFM.
+"""Company identity lookup — ANAF (demoanaf.ro) + CUIScan + CUIFirma.
 
-Ofertele sunt filtrate dupa `employer_tax_code` (CIF) si sunt ignorate daca
-sunt expirate sau mai vechi de `maxAgeDays`. Codul COR de la inceputul
-titlului (ex. "215202 - INGINER AUTOMATIST") este eliminat, ca titlul
-publicat sa fie denumirea ocupatiei.
+Mirrors the JS template's ``scraper/anaf.js`` exactly:
+
+    company lookup:  1 try demoanaf.ro  -> 1 try cuiscan.ro  -> (caller's cache)
+    brand search:    1 try demoanaf.ro  -> 1 try cuifirma.ro
+
+No retries here on purpose (each source gets exactly one attempt before the
+cascade moves on) — this module bypasses ``scraper.fetch``'s retry/backoff
+wrapper deliberately, unlike the rest of the codebase.
 """
 
-import html as H
-import json
-import re
-import urllib.error
-import urllib.request
-from datetime import date
+from __future__ import annotations
 
-from .config import company_config, scraper_config
+import logging
+from typing import Any
 
-CIF = company_config["id"]
-API_URL = scraper_config["anofmApi"]
-JOB_PREFIX = scraper_config["jobDetailsPrefix"]
-MAX_AGE = int(scraper_config["maxAgeDays"])
-USER_AGENT = scraper_config["userAgent"]
-TITLE_CODE_RE = re.compile(r"^\s*\d{5,7}\s*[-\u2013\u2014:]\s*")
+import requests
 
+from .config import USER_AGENT
 
-def clean(text):
-    return H.unescape(" ".join(str(text or "").split())).strip()
+log = logging.getLogger("scraper.anaf")
+
+ANAF_API_URL = "https://demoanaf.ro/api/company/"
+ANAF_SEARCH_URL = "https://demoanaf.ro/api/search"
+CUISCAN_API_URL = "https://cuiscan.ro/api.php"
+CUIFIRMA_SEARCH_URL = "https://cuifirma.ro/api/search"
+TIMEOUT_SEC = 10.0
 
 
-def clean_title(text):
-    """Titlul fara codul COR din fata (ex. "722312 - OPERATOR ...")."""
-    title = clean(text)
-    while True:
-        stripped = TITLE_CODE_RE.sub("", title, count=1)
-        if stripped == title:
-            return title
-        title = stripped
-
-
-def _fetch_page(page):
-    body = json.dumps({
-        "current": page,
-        "rowCount": 100,
-        "sort": {"created_at": "desc"},
-        "employer_tax_code": CIF,
-    }).encode("utf-8")
-    request = urllib.request.Request(
-        API_URL,
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+def _map_cuiscan_to_anaf_format(data: dict) -> dict:
+    """Reshape a CUIScan company record into the ANAF response shape."""
+    tva_periods = [
+        {
+            "start": p.get("dataStart"),
+            "end": p.get("dataEnd") or None,
+            "yearStart": "",
+            "message": p.get("mesaj") or "",
+        }
+        for p in (data.get("perioadeTVA") or [])
+    ]
+    hq = data.get("adresaSediu")
+    headquarters_address = (
+        {
+            "street": hq.get("strada", ""),
+            "number": hq.get("numar", ""),
+            "locality": hq.get("localitate", ""),
+            "county": hq.get("judet", ""),
+            "country": "",
+            "postalCode": hq.get("codPostal", ""),
+        }
+        if hq
+        else {"street": "", "number": "", "locality": "", "county": "", "country": "", "postalCode": ""}
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8", "replace"))
+    administrators = [
+        {"name": a.get("nume") or a.get("name") or "", "role": a.get("rol") or a.get("role") or "administrator"}
+        for a in (data.get("administratori") or [])
+    ]
+
+    return {
+        "cui": data.get("cui"),
+        "name": data.get("denumire"),
+        "address": data.get("adresa"),
+        "registrationNumber": data.get("nrRegCom"),
+        "phone": data.get("telefon") or "",
+        "fax": data.get("fax") or "",
+        "postalCode": data.get("codPostal"),
+        "caenCode": data.get("codCaen"),
+        "iban": data.get("iban") or "",
+        "registrationState": data.get("stareInregistrare"),
+        "registrationDate": data.get("dataInregistrare"),
+        "fiscalAuthority": data.get("organFiscal"),
+        "ownershipForm": data.get("formaProprietate"),
+        "organizationForm": data.get("formaOrganizare"),
+        "legalForm": data.get("formaJuridica"),
+        "vatRegistered": data.get("platitorTVA"),
+        "vatPeriods": tva_periods,
+        "cashBasisVat": data.get("tvaIncasare") or False,
+        "cashBasisVatStart": data.get("dataInceputTvaInc") or None,
+        "cashBasisVatEnd": data.get("dataSfarsitTvaInc") or None,
+        "inactive": not data.get("activ"),
+        "inactiveSince": data.get("dataInactivare") or None,
+        "reactivatedSince": data.get("dataReactivare") or None,
+        "splitVat": data.get("splitTVA") or False,
+        "eFacturaRegistered": data.get("eFactura") or False,
+        "headquartersAddress": headquarters_address,
+        "fiscalAddress": {"street": "", "number": "", "locality": "", "county": "", "country": "", "postalCode": ""},
+        "administrators": administrators,
+        "authorizedCaenCodes": data.get("caenAutorizate") or [],
+        "onrcStatus": 0,
+        "onrcStatusLabel": "Funcțiune" if data.get("activ") else "Inactiv",
+    }
 
 
-def find_jobs():
-    """Ofertele valide ale firmei.
+def _headers() -> dict:
+    return {"User-Agent": USER_AGENT}
 
-    Ridica `RuntimeError` daca API-ul nu poate fi citit, ca apelantul sa nu
-    trateze o eroare temporara drept "firma nu mai are joburi".
-    """
-    jobs, page, seen = [], 1, set()
-    today = date.today().isoformat()
+
+def _fetch_from_cuiscan(cif: str | int) -> dict:
+    res = requests.get(
+        CUISCAN_API_URL, params={"action": "company", "cui": cif}, headers=_headers(), timeout=TIMEOUT_SEC
+    )
+    if not res.ok:
+        raise RuntimeError(f"CUIScan API error: {res.status_code}")
+    data = res.json()
+    if not data or not data.get("denumire"):
+        raise RuntimeError("CUIScan returned no data")
+    return _map_cuiscan_to_anaf_format(data)
+
+
+def _fetch_from_anaf(cif: str | int) -> dict | None:
+    res = requests.get(f"{ANAF_API_URL}{cif}", headers=_headers(), timeout=TIMEOUT_SEC)
+    if not res.ok:
+        raise RuntimeError(f"ANAF API error: {res.status_code}")
+    data = res.json()
+    if data.get("success") is False:
+        raise RuntimeError((data.get("error") or {}).get("message") or "ANAF returned error")
+    return data.get("data")
+
+
+def _search_from_anaf(brand_name: str) -> list[dict]:
+    res = requests.get(ANAF_SEARCH_URL, params={"q": brand_name}, headers=_headers(), timeout=TIMEOUT_SEC)
+    if not res.ok:
+        raise RuntimeError(f"ANAF search error: {res.status_code}")
+    return res.json().get("data") or []
+
+
+def _search_from_cuifirma(brand_name: str) -> list[dict]:
+    res = requests.get(CUIFIRMA_SEARCH_URL, params={"q": brand_name}, headers=_headers(), timeout=TIMEOUT_SEC)
+    if not res.ok:
+        raise RuntimeError(f"CUIFirma search error: {res.status_code}")
+    results = res.json().get("results") or []
+    return [
+        {
+            "cui": str(r.get("cui")),
+            "name": r.get("name"),
+            "statusLabel": "Funcțiune" if r.get("is_active") else (r.get("status_label") or "Inactiv"),
+        }
+        for r in results
+    ]
+
+
+def get_company_from_anaf(cif: str | int) -> dict | None:
+    """Company by CIF — ANAF (demoanaf.ro) first, CUIScan fallback."""
     try:
-        while True:
-            payload = _fetch_page(page)
-            rows = payload.get("rows") or []
-            for row in rows:
-                published = str(row.get("created_at") or "")[:10]
-                if not published:
-                    continue
-                try:
-                    age = (date.today() - date.fromisoformat(published)).days
-                except ValueError:
-                    continue
-                if age > MAX_AGE:
-                    continue
-                valid_to = str(row.get("job_expiry_date") or "")[:10]
-                if valid_to and valid_to < today:
-                    continue
-                job_id = str(row.get("id") or "")
-                title = clean_title(row.get("cor_name") or row.get("occupation"))
-                if not job_id or not title or job_id in seen:
-                    continue
-                seen.add(job_id)
-                jobs.append({
-                    "title": title,
-                    "url": JOB_PREFIX + job_id,
-                    "date": published,
-                })
-            if not rows or len(seen) >= int(payload.get("total") or 0):
-                break
-            page += 1
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-        raise RuntimeError(f"ANOFM indisponibil: {exc}") from exc
-    return jobs
+        log.info("fetching company data for CIF %s (demoanaf.ro)...", cif)
+        return _fetch_from_anaf(cif)
+    except Exception as exc:  # noqa: BLE001 - any failure falls through to the next source
+        log.info("demoANAF failed (%s) — trying cuiscan.ro...", exc)
+        return _fetch_from_cuiscan(cif)
+
+
+def get_company_from_anaf_with_fallback(cif: str | int, cached_data: Any = None) -> Any:
+    """Same as :func:`get_company_from_anaf`, plus a last-resort cache fallback."""
+    try:
+        return get_company_from_anaf(cif)
+    except Exception as exc:  # noqa: BLE001 - both live sources failed
+        log.warning("all company data sources unavailable: %s", exc)
+        if cached_data is not None:
+            log.info("using cached company data as fallback")
+            return cached_data
+        raise
+
+
+def search_company(brand_name: str) -> list[dict]:
+    """Search companies by brand — ANAF (demoanaf.ro) first, CUIFirma fallback."""
+    try:
+        return _search_from_anaf(brand_name)
+    except Exception as exc:  # noqa: BLE001
+        log.info("demoANAF search failed (%s) — trying cuifirma.ro...", exc)
+        return _search_from_cuifirma(brand_name)

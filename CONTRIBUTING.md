@@ -1,33 +1,31 @@
 # Contributing
 
-## Rulare locala
+Thank you for your interest in contributing!
+
+## Development Setup
 
 ```bash
-python -m unittest discover -s tests -v
-python -m scraper.index               # dry-run
-python -m scraper.index --upload      # publicare in peviitor
+pip install -e ".[dev]"
+pytest -q
 ```
 
-Nu sunt necesare dependinte externe (Python 3.9+).
+## Reporting Issues
 
-## Structura
+Open a [GitHub Issue](https://github.com/peviitor-scrapers/hendrickson-romania-srl-python-scraper/issues) with:
+- Clear description of the problem
+- Steps to reproduce
+- Expected vs actual behavior
 
-- `scraper/` - codul: `index.py` (orchestrare), `anaf.py` (sursa ANOFM),
-  `website.py` (pagina oficiala Hendrickson), `api.py` (API-ul peviitor),
-  `job_validator.py` + `validate_jobs.py` (verificare/stergere joburi
-  expirate), `markdown_generator.py` (`docs/`).
-- `scraper/config/company.json` - identitatea firmei (sursa unica de adevar).
-- `scraper/config/scraper.json` - sursele, prefixele URL-urilor, limite.
-- `tests/` - teste unitare si de consistenta (fara retea).
-- `docs/` - pagina GitHub Pages generata.
-- `ai/` - note pentru mentenanta cu ajutorul agentilor AI.
+## Job Sources
 
-## Reguli
+A derived scraper extracts jobs from the company's own careers listing
+(`https://www.hendrickson-intl.com/en-eu/work-for-us/europe-job-pages/work-for-us-romania`) and its job sitemap (``).
 
-- Nu modifica manual `docs/jobs.md`, `docs/company.json` sau `docs/index.html`;
-  sunt regenerate de scraper.
-- Stergerea joburilor se face numai pentru URL-urile de sub
-  `jobDetailsPrefixes`, ca sa nu fie afectate joburile altor surse pe acelasi CIF.
-- Daca pagina Hendrickson nu poate fi citita, joburile ei nu se sterg.
-- Orice modificare de cod trebuie sa treaca `python -m unittest discover -s tests`.
-- Nu commit-a date personale, token-uri sau fisiere de cache.
+If the careers page changes its DOM structure, update the **selector cascades**
+in `config/scraper.json` (primary + fallbacks) — the self-healing cascade in
+`scraper/self_healing.py` and the tests in `tests/` mean one broken selector
+should not fail a run. Add a test per new fallback level.
+
+## License
+
+By contributing, you agree that your contributions will be licensed under the MIT License.
