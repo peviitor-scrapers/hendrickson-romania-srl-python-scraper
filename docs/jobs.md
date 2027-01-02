@@ -10,11 +10,11 @@
 | Location | JUD. SIBIU, MUN. SIBIU, STR. FORJORILOR, NR.22 |
 | Website | [https://www.hendrickson-intl.com](https://www.hendrickson-intl.com) |
 | Careers | [https://www.hendrickson-intl.com/en-eu/work-for-us/europe-job-pages/work-for-us-romania](https://www.hendrickson-intl.com/en-eu/work-for-us/europe-job-pages/work-for-us-romania) |
-| Last Scraped | 2027-01-01 |
+| Last Scraped | 2027-01-02 |
 
 ## Current Job Listings (1)
 
-_Generated: 2027-01-01T12:38:23.176547+00:00_
+_Generated: 2027-01-02T12:59:36.604381+00:00_
 
 ### SAP Business Analyst
 
